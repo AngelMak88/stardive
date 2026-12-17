@@ -1,0 +1,50 @@
+# Builds an unsigned Stardive.ipa (Debug, so the app's key server on port 8201 is included)
+# for signing and installing with SideStore, without a Mac.
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+
+      - name: Generate project
+        run: |
+          printf 'DEVELOPMENT_TEAM =\nSTARDIVE_BUNDLE_PREFIX = com.stardive.local\n' > Config/Local.xcconfig
+          xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Stardive.xcodeproj -scheme Stardive -configuration Debug \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E 'error:|warning: .*signing|BUILD (SUCCEEDED|FAILED)' || true
+          test -d build/Build/Products/Debug-iphoneos/Stardive.app
+
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Debug-iphoneos/Stardive.app Payload/
+          zip -qry Stardive.ipa Payload
+          ls -la Stardive.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stardive-ipa
+          path: Stardive.ipa
+
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
